@@ -48,6 +48,7 @@ tbody tr{cursor:pointer}[hidden]{display:none!important}
           <p style="background:#fffbeb;color:#92400e;padding:8px;border-radius:8px"><b>Mode Edit Aktif</b><br>• Geser pin untuk koreksi koordinat.<br>• Klik pin untuk ubah ID, jenis, atau hapus.<br>• Atau tambah titik baru di peta:</p>
           <select id="newType"></select>
           <button id="addBtn">+ Tambah di Peta</button>
+          <button id="gpsBtn" style="background:#2563eb">📍 Tambah di Posisi Saya</button>
         </div>
         <label>Catatan Segment</label><textarea id="notes" rows="3"></textarea>
         <button id="saveBtn" onclick="save()">Simpan ke Google Sheets</button>
@@ -161,6 +162,73 @@ map.on('click', e => {
   assets.push(a); setAdding(false); render(); openEditor(a);
 });
 
+let me = null;
+// titik biru posisi petugas, bergerak mengikuti GPS
+let track = null, dot = null, ring = null, follow = false;
+const locCtl = L.control({ position: 'bottomleft' });
+locCtl.onAdd = () => {
+  const b = L.DomUtil.create('button');
+  b.textContent = '📍 Lokasi Saya';
+  b.style.background = '#2563eb';
+  L.DomEvent.disableClickPropagation(b);
+  b.onclick = () => {
+    if (!navigator.geolocation) return alert('GPS tidak didukung.');
+    follow = true;
+    if (dot) map.setView(dot.getLatLng(), Math.max(map.getZoom(), 18));
+    if (track !== null) return;
+    b.textContent = 'Mencari GPS...';
+    track = navigator.geolocation.watchPosition(p => {
+      const ll = [p.coords.latitude, p.coords.longitude], acc = p.coords.accuracy;
+      if (!dot) {
+        ring = L.circle(ll, { radius: acc, weight: 1, interactive: false }).addTo(map);
+        dot = L.circleMarker(ll, { radius: 9, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1, interactive: false }).addTo(map);
+        map.setView(ll, 18);
+      }
+      dot.setLatLng(ll); ring.setLatLng(ll).setRadius(acc);
+      dot.bringToFront();
+      if (follow) map.panTo(ll);
+      b.textContent = `📍 Posisi Saya ±${Math.round(acc)} m`;
+    }, err => {
+      b.textContent = '📍 Lokasi Saya';
+      navigator.geolocation.clearWatch(track); track = null;
+      alert('Lokasi gagal: aktifkan GPS dan izinkan akses lokasi di browser.');
+    }, { enableHighAccuracy: true, maximumAge: 2000 });
+  };
+  return b;
+};
+locCtl.addTo(map);
+// geser peta manual = berhenti mengikuti; tekan tombol untuk kembali
+map.on('dragstart', () => follow = false);
+$('gpsBtn').onclick = () => {
+  if (!navigator.geolocation) return alert('HP/browser ini tidak mendukung GPS.');
+  const btn = $('gpsBtn'), type = $('newType').value;
+  let best = null, watch;
+  btn.disabled = true; btn.textContent = 'Mencari GPS...';
+  const done = () => {
+    clearTimeout(timer); navigator.geolocation.clearWatch(watch);
+    btn.disabled = false; btn.textContent = '📍 Tambah di Posisi Saya';
+    if (!best) return alert('GPS belum didapat. Aktifkan lokasi, beri izin, lalu coba di tempat terbuka.');
+    const { latitude, longitude, accuracy } = best;
+    const acc = Math.round(accuracy);
+    if (!confirm(`Akurasi GPS ±${acc} m. Tambah ${type} di sini?`)) return;
+    let n = 1, name;
+    do { name = `${type === 'TIANG' ? 'T' : type}-${String(n++).padStart(2, '0')}`; } while (assets.some(a => a.name === name));
+    const a = { name, type, lat: +latitude.toFixed(6), lng: +longitude.toFixed(6), revised: true, note: `Titik GPS lapangan, akurasi ±${acc} m` };
+    assets.push(a); setAdding(false); render(); openEditor(a);
+    if (me) me.remove();
+    me = L.circle([latitude, longitude], { radius: accuracy, interactive: false }).addTo(map);
+    map.setView([latitude, longitude], 19);
+    $('map').scrollIntoView({ behavior: 'smooth' });
+  };
+  // kumpulkan beberapa bacaan (maks 15 detik), ambil yang paling akurat
+  const timer = setTimeout(done, 15000);
+  watch = navigator.geolocation.watchPosition(p => {
+    if (!best || p.coords.accuracy < best.accuracy) best = p.coords;
+    btn.textContent = `Mencari GPS... ±${Math.round(best.accuracy)} m`;
+    if (best.accuracy <= 5) done();
+  }, err => { if (err.code === 1) done(); }, { enableHighAccuracy: true, maximumAge: 0 });
+};
+
 function detectType(name) {
   const n = name.toUpperCase();
   if (n.includes('ODC')) return 'ODC';
@@ -246,7 +314,7 @@ function exportCSV() {
 async function save() {
   if (empty()) return;
   if (status() === 'SESUAI' && (deleted.length || assets.some(a => a.revised)) && !confirm('Ada revisi. Tetap simpan sebagai SESUAI?')) return;
-  const token = localStorage.getItem('atpToken') || prompt('Token akses:');
+  const token = localStorage.getItem('atpToken') || (prompt('Token akses:') || '').trim();
   if (!token) return;
   $('saveBtn').disabled = true;
   try {
@@ -257,7 +325,7 @@ async function save() {
     localStorage.setItem('atpToken', token);
     alert('Tersimpan ke Google Sheets.');
   } catch (err) {
-    localStorage.removeItem('atpToken');
+    if (/token/i.test(err.message)) localStorage.removeItem('atpToken');
     alert('Gagal menyimpan: ' + err.message);
   }
   $('saveBtn').disabled = false;
