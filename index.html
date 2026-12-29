@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ATP Segment Validator & KMZ Editor</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;font:13px system-ui,sans-serif;background:#f1f5f9;color:#1e293b}
+header{background:#0f172a;color:#fff;padding:14px 16px}h1{font-size:19px;margin:0 0 8px}
+main{max-width:1280px;margin:auto;padding:16px;display:grid;gap:16px}
+.box{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px;min-width:0}
+#stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}#stats b{display:block;font-size:22px}
+.cols{display:grid;gap:16px}@media(min-width:900px){.cols{grid-template-columns:340px minmax(0,1fr)}}
+label{display:block;font-weight:600;margin:8px 0 3px}label.r{display:inline;margin-right:12px}
+input:not([type=radio]),select,textarea{width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:8px;font:inherit}
+button{padding:8px 12px;border:0;border-radius:8px;background:#334155;color:#fff;font:600 12px system-ui;cursor:pointer;margin:6px 4px 0 0}
+#map{height:520px;border-radius:10px;z-index:1}
+.pin{width:30px;height:30px;border-radius:50%;border:2px solid #fff;color:#fff;font:700 10px/26px system-ui;text-align:center}
+.rev{outline:3px solid #facc15}.tag{color:#fff;border-radius:99px;padding:2px 8px}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{padding:7px;border-bottom:1px solid #e2e8f0;text-align:left}
+tbody tr{cursor:pointer}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <h1>ATP Segment Validator & KMZ Editor</h1>
+  <button onclick="demo()">Muat Data Demo</button>
+  <button onclick="exportKMZ()">Export KMZ</button>
+  <button onclick="exportKML()">Export KML</button>
+  <button onclick="exportCSV()">Export CSV</button>
+</header>
+<main>
+  <div id="stats"></div>
+  <div class="cols">
+    <div>
+      <div class="box">
+        <label>Upload As-Built (.kmz / .kml)</label><input type="file" id="file" accept=".kmz,.kml">
+        <label>ID Segment</label><input id="segmentId" value="SEG-MDN-01">
+        <label>Nama Inspector</label><input id="inspector">
+        <label>Status Kesesuaian Aktual</label>
+        <label class="r"><input type="radio" name="status" value="SESUAI" checked> Sesuai Aktual</label>
+        <label class="r"><input type="radio" name="status" value="REVISI"> Tidak Sesuai (Edit)</label>
+        <div id="tools" hidden>
+          <label>Tambah titik (pin juga bisa digeser)</label>
+          <select id="newType"></select>
+          <button id="addBtn">+ Tambah di Peta</button>
+        </div>
+        <label>Catatan Segment</label><textarea id="notes" rows="3"></textarea>
+        <button id="saveBtn" onclick="save()">Simpan ke Google Sheets</button>
+      </div>
+      <div class="box" id="editor" hidden>
+        <label>Nama / ID Aset</label><input id="eName">
+        <label>Jenis</label><select id="eType"></select>
+        <label>Latitude</label><input id="eLat" type="number" step="any">
+        <label>Longitude</label><input id="eLng" type="number" step="any">
+        <label>Catatan Titik</label><input id="eNote">
+        <button onclick="applyEdit()">Simpan Perubahan</button>
+        <button onclick="removePoint()">Hapus</button>
+        <button onclick="$('editor').hidden=true">Tutup</button>
+      </div>
+    </div>
+    <div class="box"><div id="map"></div></div>
+  </div>
+  <div class="box scroll">
+    <table>
+      <thead><tr><th>No</th><th>Nama</th><th>Jenis</th><th>Latitude</th><th>Longitude</th><th>Status</th><th>Catatan</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</main>
+<script>
+// GANTI dengan URL Web App (/exec) Anda
+const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/GANTI_DENGAN_ID_ANDA/exec';
+
+const TYPES = { TIANG:['#2563eb','T'], JB:['#ea580c','JB'], FAT:['#16a34a','FAT'], ODC:['#9333ea','ODC'], HH:['#475569','HH'] };
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[<>&'"]/g, c => `&#${c.charCodeAt(0)};`);
+const status = () => document.querySelector('[name=status]:checked').value;
+const seg = () => $('segmentId').value.trim() || 'ATP-Segment';
+let assets = [], lines = [], deleted = [], current = null, adding = false;
+
+const map = L.map('map').setView([3.5952, 98.6722], 14);
+const opt = a => ({ maxZoom: 20, maxNativeZoom: 19, attribution: a });
+const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', opt('&copy; OpenStreetMap')).addTo(map);
+const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', opt('&copy; Esri'));
+L.control.layers({ 'Peta Jalan': osm, Satelit: sat }).addTo(map);
+const layer = L.layerGroup().addTo(map);
+
+for (const id of ['newType', 'eType']) $(id).innerHTML = Object.keys(TYPES).map(t => `<option>${t}</option>`).join('');
+
+function render(fit) {
+  layer.clearLayers();
+  if (lines.length) L.polyline(lines, { color: '#ef4444', dashArray: '6 6' }).addTo(layer);
+  const edit = status() === 'REVISI';
+  assets.forEach(a => {
+    const [color, pin] = TYPES[a.type];
+    const icon = L.divIcon({ className: '', iconSize: [30, 30], html: `<div class="pin ${a.revised ? 'rev' : ''}" style="background:${color}">${pin}</div>` });
+    const m = L.marker([a.lat, a.lng], { icon, draggable: edit }).addTo(layer);
+    m.bindTooltip(`${esc(a.name)} (${a.type})`);
+    m.on('click', () => openEditor(a));
+    m.on('dragend', () => { const p = m.getLatLng(); move(a, p.lat, p.lng); a.revised = true; render(); openEditor(a); });
+  });
+  if (fit && assets.length) map.fitBounds(L.latLngBounds(assets.map(a => [a.lat, a.lng])).pad(0.25));
+  const cards = [...Object.keys(TYPES).map(t => [t, assets.filter(a => a.type === t).length]), ['Direvisi', assets.filter(a => a.revised).length]];
+  $('stats').innerHTML = cards.map(([k, n]) => `<div class="box">${k}<b>${n}</b></div>`).join('');
+  $('rows').innerHTML = assets.map((a, i) => `<tr onclick="focusPoint(${i})"><td>${i + 1}</td><td>${esc(a.name)}</td>
+    <td><span class="tag" style="background:${TYPES[a.type][0]}">${a.type}</span></td><td>${a.lat.toFixed(6)}</td><td>${a.lng.toFixed(6)}</td>
+    <td>${a.revised ? 'Revisi' : 'Original'}</td><td>${esc(a.note || '-')}</td></tr>`).join('') || '<tr><td colspan="7">Belum ada data.</td></tr>';
+}
+
+// vertex rute di posisi lama ikut pindah
+function move(a, lat, lng) {
+  const near = (x, y) => Math.abs(x - y) < 0.00002;
+  lines.forEach(l => l.forEach((c, i) => { if (near(c[0], a.lat) && near(c[1], a.lng)) l[i] = [lat, lng]; }));
+  a.lat = +lat.toFixed(6); a.lng = +lng.toFixed(6);
+}
+
+function focusPoint(i) { map.setView([assets[i].lat, assets[i].lng], 18); openEditor(assets[i]); }
+function openEditor(a) {
+  current = a; $('editor').hidden = false;
+  $('eName').value = a.name; $('eType').value = a.type; $('eLat').value = a.lat; $('eLng').value = a.lng; $('eNote').value = a.note || '';
+}
+function applyEdit() {
+  if (status() !== 'REVISI') return alert('Pilih "Tidak Sesuai (Edit)" dulu.');
+  const lat = parseFloat($('eLat').value), lng = parseFloat($('eLng').value);
+  if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) return alert('Koordinat tidak valid.');
+  move(current, lat, lng);
+  Object.assign(current, { name: $('eName').value.trim() || current.name, type: $('eType').value, note: $('eNote').value.trim(), revised: true });
+  $('editor').hidden = true; render();
+}
+function removePoint() {
+  if (status() !== 'REVISI') return alert('Pilih "Tidak Sesuai (Edit)" dulu.');
+  if (!confirm(`Hapus titik "${current.name}"?`)) return;
+  assets = assets.filter(a => a !== current);
+  if (current.imported) deleted.push(current);
+  $('editor').hidden = true; render();
+}
+
+const setAdding = on => { adding = on; $('addBtn').textContent = on ? 'Batal Tambah' : '+ Tambah di Peta'; };
+$('addBtn').onclick = () => setAdding(!adding);
+document.querySelectorAll('[name=status]').forEach(r => r.onchange = () => {
+  $('tools').hidden = status() !== 'REVISI'; setAdding(false); render();
+});
+map.on('click', e => {
+  if (!adding) return;
+  const type = $('newType').value;
+  let n = 1, name;
+  do { name = `${type === 'TIANG' ? 'T' : type}-${String(n++).padStart(2, '0')}`; } while (assets.some(a => a.name === name));
+  const a = { name, type, lat: +e.latlng.lat.toFixed(6), lng: +e.latlng.lng.toFixed(6), revised: true, note: 'Titik baru saat validasi ATP' };
+  assets.push(a); setAdding(false); render(); openEditor(a);
+});
+
+function detectType(name) {
+  const n = name.toUpperCase();
+  if (n.includes('ODC')) return 'ODC';
+  if (/FAT|ODP/.test(n)) return 'FAT';
+  if (/HAND ?HOLE|(^|[^A-Z])HH([^A-Z]|$)/.test(n)) return 'HH';
+  return /JB|JOINT|CLOSURE/.test(n) ? 'JB' : 'TIANG';
+}
+
+function parseKML(kml) {
+  const xml = new DOMParser().parseFromString(kml, 'text/xml');
+  if (xml.getElementsByTagName('parsererror').length) throw new Error('KML tidak valid');
+  const text = (el, tag) => el.getElementsByTagName(tag)[0]?.textContent.trim() || '';
+  const coord = s => { const [lng, lat] = s.split(',').map(Number); return [lat, lng]; };
+  const ok = c => c.every(Number.isFinite);
+  assets = []; lines = []; deleted = [];
+  for (const pm of xml.getElementsByTagName('Placemark')) {
+    const x = {};
+    for (const d of pm.getElementsByTagName('Data')) x[d.getAttribute('name')] = text(d, 'value');
+    const name = text(pm, 'name') || 'Tanpa Nama';
+    for (const p of pm.getElementsByTagName('Point')) {
+      const c = coord(text(p, 'coordinates'));
+      if (ok(c)) assets.push({ name, type: TYPES[x.type] ? x.type : detectType(name), lat: c[0], lng: c[1],
+        revised: x.revised === 'true', note: x.note ?? text(pm, 'description'), imported: true });
+    }
+    for (const l of pm.getElementsByTagName('LineString')) {
+      const pts = text(l, 'coordinates').split(/\s+/).map(coord).filter(ok);
+      if (pts.length > 1) lines.push(pts);
+    }
+  }
+  if (!assets.length) alert('Tidak ada titik (Point) di file ini.');
+  $('editor').hidden = true; render(true);
+}
+
+$('file').onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    if (/\.kmz$/i.test(file.name)) {
+      const zip = await JSZip.loadAsync(file);
+      const kml = zip.file(/\.kml$/i)[0];
+      if (!kml) throw new Error('Tidak ada .kml di dalam KMZ');
+      parseKML(await kml.async('text'));
+    } else parseKML(await file.text());
+  } catch (err) { alert('Gagal membaca file: ' + err.message); }
+  e.target.value = '';
+};
+
+function demo() {
+  const d = [['ODC-01','ODC',3.5949,98.6705],['T-01','TIANG',3.5951,98.671],['HH-01','HH',3.5952,98.6714],
+    ['T-02','TIANG',3.59535,98.6718],['JB-01','JB',3.5956,98.6725],['FAT-01','FAT',3.59615,98.6741]];
+  assets = d.map(([name, type, lat, lng]) => ({ name, type, lat, lng, revised: false, note: '', imported: true }));
+  lines = [assets.map(a => [a.lat, a.lng])]; deleted = []; render(true);
+}
+
+function download(content, name, type) {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([content], { type })), download: name });
+  a.click(); URL.revokeObjectURL(a.href);
+}
+function buildKML() {
+  const data = (k, v) => `<Data name="${k}"><value>${esc(v)}</value></Data>`;
+  const points = assets.map(a => `<Placemark><name>${esc(a.name)}</name><description>${esc(a.note || '')}</description>
+<ExtendedData>${data('type', a.type)}${data('revised', a.revised)}${data('note', a.note || '')}</ExtendedData>
+<Point><coordinates>${a.lng},${a.lat},0</coordinates></Point></Placemark>`).join('');
+  const routes = lines.map((l, i) => `<Placemark><name>Rute ${i + 1}</name><LineString><coordinates>${l.map(c => `${c[1]},${c[0]},0`).join(' ')}</coordinates></LineString></Placemark>`).join('');
+  return `<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${esc(seg())}</name>${routes}${points}</Document></kml>`;
+}
+const empty = () => !assets.length && (alert('Belum ada data.'), true);
+async function exportKMZ() {
+  if (empty()) return;
+  const zip = new JSZip(); zip.file('doc.kml', buildKML());
+  download(await zip.generateAsync({ type: 'uint8array' }), `${seg()}-REVISI.kmz`, 'application/vnd.google-earth.kmz');
+}
+function exportKML() { if (!empty()) download(buildKML(), `${seg()}-REVISI.kml`, 'application/vnd.google-earth.kml+xml'); }
+function exportCSV() {
+  if (empty()) return;
+  const cell = v => `"${(typeof v === 'string' && /^[=+\-@]/.test(v) ? "'" + v : String(v)).replace(/"/g, '""')}"`;
+  const row = (a, s) => [seg(), a.name, a.type, a.lat, a.lng, s, a.note || ''].map(cell).join(',');
+  download('\ufeff' + ['ID Segment,Nama Aset,Jenis,Latitude,Longitude,Status,Catatan',
+    ...assets.map(a => row(a, a.revised ? 'Revisi' : 'Original')), ...deleted.map(a => row(a, 'Dihapus'))].join('\n'),
+    `${seg()}-LAPORAN-ATP.csv`, 'text/csv');
+}
+
+async function save() {
+  if (empty()) return;
+  if (status() === 'SESUAI' && (deleted.length || assets.some(a => a.revised)) && !confirm('Ada revisi. Tetap simpan sebagai SESUAI?')) return;
+  const token = localStorage.getItem('atpToken') || prompt('Token akses:');
+  if (!token) return;
+  $('saveBtn').disabled = true;
+  try {
+    const res = await fetch(GOOGLE_SCRIPT_URL, { method: 'POST', body: JSON.stringify({
+      token, segmentId: seg(), inspector: $('inspector').value.trim(), status: status(), notes: $('notes').value.trim(), assets, deleted }) });
+    const out = await res.json();
+    if (out.status !== 'success') throw new Error(out.message);
+    localStorage.setItem('atpToken', token);
+    alert('Tersimpan ke Google Sheets.');
+  } catch (err) {
+    localStorage.removeItem('atpToken');
+    alert('Gagal menyimpan: ' + err.message);
+  }
+  $('saveBtn').disabled = false;
+}
+render();
+</script>
+</body>
+</html>
