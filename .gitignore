@@ -1,0 +1,6 @@
+# data lapangan jangan ikut ke repo
+*.kmz
+*.kml
+*.csv
+.env
+.clasp.json
