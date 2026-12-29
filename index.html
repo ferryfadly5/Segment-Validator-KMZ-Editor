@@ -97,6 +97,7 @@ for (const id of ['newType', 'eType']) $(id).innerHTML = Object.keys(TYPES).map(
 $('legend').innerHTML = Object.entries(TYPES).map(([t, v]) => `<span style="color:${v[0]}">●</span> ${t} &nbsp;`).join('') + '<span style="color:#eab308">○</span> Direvisi &nbsp;';
 
 function render(fit) {
+  try { if (assets.length || deleted.length) localStorage.setItem('atpDraft', JSON.stringify({ assets, lines, deleted, segment: $('segmentId').value })); } catch (e) {}
   $('count').textContent = `${assets.length} titik`;
   const on = status() === 'REVISI';
   $('mode').textContent = on ? 'Mode Edit Aktif (pin bisa digeser)' : 'Mode Lihat';
@@ -330,7 +331,14 @@ async function save() {
   }
   $('saveBtn').disabled = false;
 }
-render();
+// pulihkan pekerjaan terakhir setelah halaman dimuat ulang
+try {
+  const d = JSON.parse(localStorage.getItem('atpDraft'));
+  if (d) { ({ assets, lines, deleted } = d); $('segmentId').value = d.segment; }
+} catch (e) {}
+// samakan panel edit dengan pilihan radio yang diingat browser
+$('tools').hidden = status() !== 'REVISI';
+render(true);
 </script>
 </body>
 </html>
