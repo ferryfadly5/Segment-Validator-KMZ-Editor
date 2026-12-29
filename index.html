@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Segment Validator & KMZ Editor</title>
+<title>ATP Segment Validator & KMZ Editor</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -204,12 +204,18 @@ $('gpsBtn').onclick = () => {
   if (!navigator.geolocation) return alert('HP/browser ini tidak mendukung GPS.');
   const btn = $('gpsBtn'), type = $('newType').value;
   let best = null, watch;
+  const good = []; // bacaan dengan akurasi <= 10 m
   btn.disabled = true; btn.textContent = 'Mencari GPS...';
   const done = () => {
     clearTimeout(timer); navigator.geolocation.clearWatch(watch);
     btn.disabled = false; btn.textContent = '📍 Tambah di Posisi Saya';
     if (!best) return alert('GPS belum didapat. Aktifkan lokasi, beri izin, lalu coba di tempat terbuka.');
-    const { latitude, longitude, accuracy } = best;
+    let { latitude, longitude, accuracy } = best;
+    if (accuracy > 10) return alert(`Akurasi baru ±${Math.round(accuracy)} m (batas 10 m). Titik tidak ditambahkan. Coba di tempat terbuka, atau geser pin manual di peta Satelit.`);
+    // rata-rata berbobot: bacaan lebih akurat lebih berpengaruh
+    const w = good.map(c => 1 / (c.accuracy * c.accuracy)), total = w.reduce((x, y) => x + y, 0);
+    latitude = good.reduce((x, c, i) => x + c.latitude * w[i], 0) / total;
+    longitude = good.reduce((x, c, i) => x + c.longitude * w[i], 0) / total;
     const acc = Math.round(accuracy);
     if (!confirm(`Akurasi GPS ±${acc} m. Tambah ${type} di sini?`)) return;
     let n = 1, name;
@@ -221,12 +227,13 @@ $('gpsBtn').onclick = () => {
     map.setView([latitude, longitude], 19);
     $('map').scrollIntoView({ behavior: 'smooth' });
   };
-  // kumpulkan beberapa bacaan (maks 15 detik), ambil yang paling akurat
-  const timer = setTimeout(done, 15000);
+  // kumpulkan 10 bacaan bagus, maks 60 detik
+  const timer = setTimeout(done, 60000);
   watch = navigator.geolocation.watchPosition(p => {
     if (!best || p.coords.accuracy < best.accuracy) best = p.coords;
-    btn.textContent = `Mencari GPS... ±${Math.round(best.accuracy)} m`;
-    if (best.accuracy <= 5) done();
+    if (p.coords.accuracy <= 10) good.push(p.coords);
+    btn.textContent = `Mencari GPS... ±${Math.round(best.accuracy)} m (${good.length}/10)`;
+    if (good.length >= 10) done();
   }, err => { if (err.code === 1) done(); }, { enableHighAccuracy: true, maximumAge: 0 });
 };
 
