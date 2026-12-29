@@ -37,6 +37,7 @@ tbody tr{cursor:pointer}[hidden]{display:none!important}
   <div class="cols">
     <div>
       <div class="box">
+        <h3 style="margin:0">Form Validasi Segment ATP</h3>
         <label>Upload As-Built (.kmz / .kml)</label><input type="file" id="file" accept=".kmz,.kml">
         <label>ID Segment</label><input id="segmentId" value="SEG-MDN-01">
         <label>Nama Inspector</label><input id="inspector">
@@ -44,7 +45,7 @@ tbody tr{cursor:pointer}[hidden]{display:none!important}
         <label class="r"><input type="radio" name="status" value="SESUAI" checked> Sesuai Aktual</label>
         <label class="r"><input type="radio" name="status" value="REVISI"> Tidak Sesuai (Edit)</label>
         <div id="tools" hidden>
-          <label>Tambah titik (pin juga bisa digeser)</label>
+          <p style="background:#fffbeb;color:#92400e;padding:8px;border-radius:8px"><b>Mode Edit Aktif</b><br>• Geser pin untuk koreksi koordinat.<br>• Klik pin untuk ubah ID, jenis, atau hapus.<br>• Atau tambah titik baru di peta:</p>
           <select id="newType"></select>
           <button id="addBtn">+ Tambah di Peta</button>
         </div>
@@ -62,9 +63,10 @@ tbody tr{cursor:pointer}[hidden]{display:none!important}
         <button onclick="$('editor').hidden=true">Tutup</button>
       </div>
     </div>
-    <div class="box"><div id="map"></div></div>
+    <div class="box"><p style="margin:0 0 8px"><span id="legend"></span> <b id="mode" class="tag" style="background:#64748b">Mode Lihat</b></p><div id="map"></div></div>
   </div>
   <div class="box scroll">
+    <h3 style="margin:0 0 8px">Daftar Aset Segment (klik baris untuk fokus) · <span id="count">0 titik</span></h3>
     <table>
       <thead><tr><th>No</th><th>Nama</th><th>Jenis</th><th>Latitude</th><th>Longitude</th><th>Status</th><th>Catatan</th></tr></thead>
       <tbody id="rows"></tbody>
@@ -91,7 +93,13 @@ const layer = L.layerGroup().addTo(map);
 
 for (const id of ['newType', 'eType']) $(id).innerHTML = Object.keys(TYPES).map(t => `<option>${t}</option>`).join('');
 
+$('legend').innerHTML = Object.entries(TYPES).map(([t, v]) => `<span style="color:${v[0]}">●</span> ${t} &nbsp;`).join('') + '<span style="color:#eab308">○</span> Direvisi &nbsp;';
+
 function render(fit) {
+  $('count').textContent = `${assets.length} titik`;
+  const on = status() === 'REVISI';
+  $('mode').textContent = on ? 'Mode Edit Aktif (pin bisa digeser)' : 'Mode Lihat';
+  $('mode').style.background = on ? '#b45309' : '#64748b';
   layer.clearLayers();
   if (lines.length) L.polyline(lines, { color: '#ef4444', dashArray: '6 6' }).addTo(layer);
   const edit = status() === 'REVISI';
@@ -105,7 +113,7 @@ function render(fit) {
   });
   if (fit && assets.length) map.fitBounds(L.latLngBounds(assets.map(a => [a.lat, a.lng])).pad(0.25));
   const cards = [...Object.keys(TYPES).map(t => [t, assets.filter(a => a.type === t).length]), ['Direvisi', assets.filter(a => a.revised).length]];
-  $('stats').innerHTML = cards.map(([k, n]) => `<div class="box">${k}<b>${n}</b></div>`).join('');
+  $('stats').innerHTML = cards.map(([k, n]) => `<div class="box">${k === 'Direvisi' ? 'Titik Direvisi' : 'Total ' + k}<b style="color:${TYPES[k]?.[0] || '#d97706'}">${n}</b></div>`).join('');
   $('rows').innerHTML = assets.map((a, i) => `<tr onclick="focusPoint(${i})"><td>${i + 1}</td><td>${esc(a.name)}</td>
     <td><span class="tag" style="background:${TYPES[a.type][0]}">${a.type}</span></td><td>${a.lat.toFixed(6)}</td><td>${a.lng.toFixed(6)}</td>
     <td>${a.revised ? 'Revisi' : 'Original'}</td><td>${esc(a.note || '-')}</td></tr>`).join('') || '<tr><td colspan="7">Belum ada data.</td></tr>';
@@ -157,8 +165,8 @@ function detectType(name) {
   const n = name.toUpperCase();
   if (n.includes('ODC')) return 'ODC';
   if (/FAT|ODP/.test(n)) return 'FAT';
-  if (/HAND ?HOLE|(^|[^A-Z])HH([^A-Z]|$)/.test(n)) return 'HH';
-  return /JB|JOINT|CLOSURE/.test(n) ? 'JB' : 'TIANG';
+  if (/JB|JOINT|CLOSURE/.test(n)) return 'JB';
+  return /HAND ?HOLE|(^|[^A-Z])HH([^A-Z]|$)/.test(n) ? 'HH' : 'TIANG';
 }
 
 function parseKML(kml) {
