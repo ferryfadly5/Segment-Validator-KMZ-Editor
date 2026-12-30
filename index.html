@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Segment Validator & KMZ Editor</title>
+<title>ATP Segment Validator & KMZ Editor</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -26,7 +26,7 @@ tbody tr{cursor:pointer}[hidden]{display:none!important}
 </head>
 <body>
 <header>
-  <h1>Segment Validator & KMZ Editor <small>v5</small></h1>
+  <h1>ATP Segment Validator & KMZ Editor <small>v6</small></h1>
   <button onclick="demo()">Muat Data Demo</button>
   <button onclick="exportKMZ()">Export KMZ</button>
   <button onclick="exportKML()">Export KML</button>
@@ -38,7 +38,7 @@ tbody tr{cursor:pointer}[hidden]{display:none!important}
   <div class="cols">
     <div>
       <div class="box">
-        <h3 style="margin:0">Form Validasi Segment ATP</h3>
+        <h3 style="margin:0">Form Validasi Segment</h3>
         <label>Upload As-Built (.kmz / .kml)</label><input type="file" id="file" accept=".kmz,.kml">
         <label>ID Segment</label><input id="segmentId" value="SEG-MDN-01">
         <label>Nama Inspector</label><input id="inspector">
@@ -279,7 +279,7 @@ function parseKML(kml) {
     const name = text(pm, 'name') || 'Tanpa Nama';
     for (const p of pm.getElementsByTagName('Point')) {
       const c = coord(text(p, 'coordinates'));
-      if (ok(c)) assets.push({ name, type: TYPES[x.type] ? x.type : guessType(name, pm), // 'ODC' lama ikut dikenali lewat nama/folder lat: c[0], lng: c[1],
+      if (ok(c)) assets.push({ name, type: TYPES[x.type] ? x.type : guessType(name, pm), lat: c[0], lng: c[1],
         revised: x.revised === 'true', note: x.note ?? text(pm, 'description'), imported: true });
     }
     for (const l of pm.getElementsByTagName('LineString')) {
@@ -368,7 +368,7 @@ async function save() {
 // pulihkan pekerjaan terakhir setelah halaman dimuat ulang
 try {
   const d = JSON.parse(localStorage.getItem('atpDraft'));
-  if (d) { [...d.assets, ...d.deleted].forEach(a => { if (a.type === 'ODC') a.type = 'FDT/ODC'; }); ({ assets, lines, deleted } = d); $('segmentId').value = d.segment; }
+  if (d && d.assets.every(a => Number.isFinite(a.lat) && Number.isFinite(a.lng))) { [...d.assets, ...d.deleted].forEach(a => { if (a.type === 'ODC') a.type = 'FDT/ODC'; }); ({ assets, lines, deleted } = d); $('segmentId').value = d.segment; }
 } catch (e) {}
 // samakan panel edit dengan pilihan radio yang diingat browser
 $('tools').hidden = status() !== 'REVISI';
