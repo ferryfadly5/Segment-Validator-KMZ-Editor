@@ -26,7 +26,7 @@ tbody tr{cursor:pointer}[hidden]{display:none!important}
 </head>
 <body>
 <header>
-  <h1>ATP Segment Validator & KMZ Editor</h1>
+  <h1>ATP Segment Validator & KMZ Editor <small>v2</small></h1>
   <button onclick="demo()">Muat Data Demo</button>
   <button onclick="exportKMZ()">Export KMZ</button>
   <button onclick="exportKML()">Export KML</button>
@@ -78,7 +78,7 @@ tbody tr{cursor:pointer}[hidden]{display:none!important}
 // GANTI dengan URL Web App (/exec) Anda
 const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyDPuKeeC1fec_Zv_unktnogGnyG8KWNjF87XNqEZjPuWbC3f8dh9UJZOnwmrQM_LwAuA/exec';
 
-const TYPES = { TIANG:['#2563eb','T'], JB:['#ea580c','JB'], FAT:['#16a34a','FAT'], ODC:['#9333ea','ODC'], HH:['#475569','HH'] };
+const TYPES = { TIANG:['#2563eb','T'], JB:['#ea580c','JB'], FAT:['#16a34a','FAT'], ODC:['#9333ea','ODC'], HH:['#475569','HH'], OLT:['#be123c','OLT'] };
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[<>&'"]/g, c => `&#${c.charCodeAt(0)};`);
 const status = () => document.querySelector('[name=status]:checked').value;
@@ -253,6 +253,7 @@ $('gpsBtn').onclick = () => {
 
 function detectType(name) {
   const n = name.toUpperCase();
+  if (/(^|[^A-Z])OLT([^A-Z]|$)/.test(n)) return 'OLT';
   if (/ODC|FDT/.test(n)) return 'ODC';
   if (/FAT|ODP/.test(n)) return 'FAT';
   if (/JB|JOINT|CLOSURE/.test(n)) return 'JB';
