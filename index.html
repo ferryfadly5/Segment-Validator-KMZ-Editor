@@ -26,11 +26,12 @@ tbody tr{cursor:pointer}[hidden]{display:none!important}
 </head>
 <body>
 <header>
-  <h1>Segment Validator & KMZ Editor <small>v3</small></h1>
+  <h1>Segment Validator & KMZ Editor <small>v5</small></h1>
   <button onclick="demo()">Muat Data Demo</button>
   <button onclick="exportKMZ()">Export KMZ</button>
   <button onclick="exportKML()">Export KML</button>
   <button onclick="exportCSV()">Export CSV</button>
+  <button onclick="clearData()" style="background:#b91c1c">Hapus Data</button>
 </header>
 <main>
   <div id="stats"></div>
@@ -202,15 +203,6 @@ locCtl.onAdd = () => {
   return b;
 };
 locCtl.addTo(map);
-const takeCtl = L.control({ position: 'bottomleft' });
-takeCtl.onAdd = () => {
-  const box = L.DomUtil.create('div');
-  L.DomEvent.disableClickPropagation(box);
-  $('newType').style.width = 'auto';
-  box.append($('newType'), ' ', $('gpsBtn'));
-  return box;
-};
-takeCtl.addTo(map);
 // geser peta manual = berhenti mengikuti; tekan tombol untuk kembali
 map.on('dragstart', () => follow = false);
 $('gpsBtn').onclick = () => {
@@ -312,6 +304,12 @@ $('file').onchange = async e => {
   } catch (err) { alert('Gagal membaca file: ' + err.message); }
   e.target.value = '';
 };
+
+function clearData() {
+  if (!confirm('Hapus data di halaman ini? Perubahan yang belum disimpan/diexport akan hilang. Data di Google Sheets tetap ada.')) return;
+  localStorage.removeItem('atpDraft');
+  location.reload();
+}
 
 function demo() {
   const d = [['FDT-01','FDT/ODC',3.5949,98.6705],['T-01','TIANG',3.5951,98.671],['HH-01','HH',3.5952,98.6714],
