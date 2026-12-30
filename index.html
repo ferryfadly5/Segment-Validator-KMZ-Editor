@@ -37,7 +37,7 @@ tbody tr{cursor:pointer}[hidden]{display:none!important}
   <div class="cols">
     <div>
       <div class="box">
-        <h3 style="margin:0">Form Validasi Segment</h3>
+        <h3 style="margin:0">Form Validasi Segment ATP</h3>
         <label>Upload As-Built (.kmz / .kml)</label><input type="file" id="file" accept=".kmz,.kml">
         <label>ID Segment</label><input id="segmentId" value="SEG-MDN-01">
         <label>Nama Inspector</label><input id="inspector">
@@ -48,7 +48,7 @@ tbody tr{cursor:pointer}[hidden]{display:none!important}
           <p style="background:#fffbeb;color:#92400e;padding:8px;border-radius:8px"><b>Mode Edit Aktif</b><br>• Geser pin untuk koreksi koordinat.<br>• Klik pin untuk ubah ID, jenis, atau hapus.<br>• Atau tambah titik baru di peta:</p>
           <select id="newType"></select>
           <button id="addBtn">+ Tambah di Peta</button>
-          <button id="gpsBtn" style="background:#2563eb">📍 Tambah di Posisi Saya</button>
+          <button id="gpsBtn" style="background:#2563eb">📌 Ambil Tikor</button>
         </div>
         <label>Catatan Segment</label><textarea id="notes" rows="3"></textarea>
         <button id="saveBtn" onclick="save()">Simpan ke Google Sheets</button>
@@ -169,13 +169,17 @@ let track = null, dot = null, ring = null, follow = false;
 const locCtl = L.control({ position: 'bottomleft' });
 locCtl.onAdd = () => {
   const b = L.DomUtil.create('button');
-  b.textContent = '📍 Lokasi Saya';
+  b.textContent = '📍 Posisi Tikor';
   b.style.background = '#2563eb';
   L.DomEvent.disableClickPropagation(b);
   b.onclick = () => {
     if (!navigator.geolocation) return alert('GPS tidak didukung.');
     follow = true;
-    if (dot) map.setView(dot.getLatLng(), Math.max(map.getZoom(), 18));
+    if (dot) {
+      const p = dot.getLatLng(), tikor = `${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`;
+      map.setView(p, Math.max(map.getZoom(), 18));
+      navigator.clipboard?.writeText(tikor).then(() => alert('Tikor disalin: ' + tikor), () => prompt('Salin tikor:', tikor));
+    }
     if (track !== null) return;
     b.textContent = 'Mencari GPS...';
     track = navigator.geolocation.watchPosition(p => {
@@ -188,9 +192,9 @@ locCtl.onAdd = () => {
       dot.setLatLng(ll); ring.setLatLng(ll).setRadius(acc);
       dot.bringToFront();
       if (follow) map.panTo(ll);
-      b.textContent = `📍 Posisi Saya ±${Math.round(acc)} m`;
+      b.textContent = `📍 ${ll[0].toFixed(6)}, ${ll[1].toFixed(6)} ±${Math.round(acc)} m`;
     }, err => {
-      b.textContent = '📍 Lokasi Saya';
+      b.textContent = '📍 Posisi Tikor';
       navigator.geolocation.clearWatch(track); track = null;
       alert('Lokasi gagal: aktifkan GPS dan izinkan akses lokasi di browser.');
     }, { enableHighAccuracy: true, maximumAge: 2000 });
@@ -198,17 +202,27 @@ locCtl.onAdd = () => {
   return b;
 };
 locCtl.addTo(map);
+const takeCtl = L.control({ position: 'bottomleft' });
+takeCtl.onAdd = () => {
+  const box = L.DomUtil.create('div');
+  L.DomEvent.disableClickPropagation(box);
+  $('newType').style.width = 'auto';
+  box.append($('newType'), ' ', $('gpsBtn'));
+  return box;
+};
+takeCtl.addTo(map);
 // geser peta manual = berhenti mengikuti; tekan tombol untuk kembali
 map.on('dragstart', () => follow = false);
 $('gpsBtn').onclick = () => {
   if (!navigator.geolocation) return alert('HP/browser ini tidak mendukung GPS.');
+  if (status() !== 'REVISI') return alert('Pilih "Tidak Sesuai (Edit)" dulu.');
   const btn = $('gpsBtn'), type = $('newType').value;
   let best = null, watch;
   const good = []; // bacaan dengan akurasi <= 10 m
   btn.disabled = true; btn.textContent = 'Mencari GPS...';
   const done = () => {
     clearTimeout(timer); navigator.geolocation.clearWatch(watch);
-    btn.disabled = false; btn.textContent = '📍 Tambah di Posisi Saya';
+    btn.disabled = false; btn.textContent = '📌 Ambil Tikor';
     if (!best) return alert('GPS belum didapat. Aktifkan lokasi, beri izin, lalu coba di tempat terbuka.');
     let { latitude, longitude, accuracy } = best;
     if (accuracy > 10) return alert(`Akurasi baru ±${Math.round(accuracy)} m (batas 10 m). Titik tidak ditambahkan. Coba di tempat terbuka, atau geser pin manual di peta Satelit.`);
@@ -239,10 +253,24 @@ $('gpsBtn').onclick = () => {
 
 function detectType(name) {
   const n = name.toUpperCase();
-  if (n.includes('ODC')) return 'ODC';
+  if (/ODC|FDT/.test(n)) return 'ODC';
   if (/FAT|ODP/.test(n)) return 'FAT';
   if (/JB|JOINT|CLOSURE/.test(n)) return 'JB';
   return /HAND ?HOLE|(^|[^A-Z])HH([^A-Z]|$)/.test(n) ? 'HH' : 'TIANG';
+}
+
+// nama titik dulu, lalu nama folder (dari yang terdekat)
+function guessType(name, pm) {
+  const names = [name];
+  for (let el = pm.parentNode; el; el = el.parentNode) {
+    if (el.nodeName === 'Folder') names.push([...el.children].find(c => c.nodeName === 'name')?.textContent || '');
+  }
+  for (const n of names) {
+    const t = detectType(n);
+    if (t !== 'TIANG') return t;
+    if (/TIANG|POLE/i.test(n)) break;
+  }
+  return 'TIANG';
 }
 
 function parseKML(kml) {
@@ -258,7 +286,7 @@ function parseKML(kml) {
     const name = text(pm, 'name') || 'Tanpa Nama';
     for (const p of pm.getElementsByTagName('Point')) {
       const c = coord(text(p, 'coordinates'));
-      if (ok(c)) assets.push({ name, type: TYPES[x.type] ? x.type : detectType(name), lat: c[0], lng: c[1],
+      if (ok(c)) assets.push({ name, type: TYPES[x.type] ? x.type : guessType(name, pm), lat: c[0], lng: c[1],
         revised: x.revised === 'true', note: x.note ?? text(pm, 'description'), imported: true });
     }
     for (const l of pm.getElementsByTagName('LineString')) {
