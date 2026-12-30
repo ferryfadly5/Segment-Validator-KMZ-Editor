@@ -26,7 +26,7 @@ tbody tr{cursor:pointer}[hidden]{display:none!important}
 </head>
 <body>
 <header>
-  <h1>ATP Segment Validator & KMZ Editor <small>v2</small></h1>
+  <h1>Segment Validator & KMZ Editor <small>v3</small></h1>
   <button onclick="demo()">Muat Data Demo</button>
   <button onclick="exportKMZ()">Export KMZ</button>
   <button onclick="exportKML()">Export KML</button>
@@ -78,7 +78,7 @@ tbody tr{cursor:pointer}[hidden]{display:none!important}
 // GANTI dengan URL Web App (/exec) Anda
 const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyDPuKeeC1fec_Zv_unktnogGnyG8KWNjF87XNqEZjPuWbC3f8dh9UJZOnwmrQM_LwAuA/exec';
 
-const TYPES = { TIANG:['#2563eb','T'], JB:['#ea580c','JB'], FAT:['#16a34a','FAT'], ODC:['#9333ea','ODC'], HH:['#475569','HH'], OLT:['#be123c','OLT'] };
+const TYPES = { TIANG:['#2563eb','T'], JB:['#ea580c','JB'], FAT:['#16a34a','FAT'], 'FDT/ODC':['#9333ea','FDT'], HH:['#475569','HH'], OLT:['#be123c','OLT'] };
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[<>&'"]/g, c => `&#${c.charCodeAt(0)};`);
 const status = () => document.querySelector('[name=status]:checked').value;
@@ -158,7 +158,7 @@ map.on('click', e => {
   if (!adding) return;
   const type = $('newType').value;
   let n = 1, name;
-  do { name = `${type === 'TIANG' ? 'T' : type}-${String(n++).padStart(2, '0')}`; } while (assets.some(a => a.name === name));
+  do { name = `${type === 'TIANG' ? 'T' : type.split('/')[0]}-${String(n++).padStart(2, '0')}`; } while (assets.some(a => a.name === name));
   const a = { name, type, lat: +e.latlng.lat.toFixed(6), lng: +e.latlng.lng.toFixed(6), revised: true, note: 'Titik baru saat validasi ATP' };
   assets.push(a); setAdding(false); render(); openEditor(a);
 });
@@ -233,7 +233,7 @@ $('gpsBtn').onclick = () => {
     const acc = Math.round(accuracy);
     if (!confirm(`Akurasi GPS ±${acc} m. Tambah ${type} di sini?`)) return;
     let n = 1, name;
-    do { name = `${type === 'TIANG' ? 'T' : type}-${String(n++).padStart(2, '0')}`; } while (assets.some(a => a.name === name));
+    do { name = `${type === 'TIANG' ? 'T' : type.split('/')[0]}-${String(n++).padStart(2, '0')}`; } while (assets.some(a => a.name === name));
     const a = { name, type, lat: +latitude.toFixed(6), lng: +longitude.toFixed(6), revised: true, note: `Titik GPS lapangan, akurasi ±${acc} m` };
     assets.push(a); setAdding(false); render(); openEditor(a);
     if (me) me.remove();
@@ -254,7 +254,7 @@ $('gpsBtn').onclick = () => {
 function detectType(name) {
   const n = name.toUpperCase();
   if (/(^|[^A-Z])OLT([^A-Z]|$)/.test(n)) return 'OLT';
-  if (/ODC|FDT/.test(n)) return 'ODC';
+  if (/ODC|FDT/.test(n)) return 'FDT/ODC';
   if (/FAT|ODP/.test(n)) return 'FAT';
   if (/JB|JOINT|CLOSURE/.test(n)) return 'JB';
   return /HAND ?HOLE|(^|[^A-Z])HH([^A-Z]|$)/.test(n) ? 'HH' : 'TIANG';
@@ -287,7 +287,7 @@ function parseKML(kml) {
     const name = text(pm, 'name') || 'Tanpa Nama';
     for (const p of pm.getElementsByTagName('Point')) {
       const c = coord(text(p, 'coordinates'));
-      if (ok(c)) assets.push({ name, type: TYPES[x.type] ? x.type : guessType(name, pm), lat: c[0], lng: c[1],
+      if (ok(c)) assets.push({ name, type: TYPES[x.type] ? x.type : guessType(name, pm), // 'ODC' lama ikut dikenali lewat nama/folder lat: c[0], lng: c[1],
         revised: x.revised === 'true', note: x.note ?? text(pm, 'description'), imported: true });
     }
     for (const l of pm.getElementsByTagName('LineString')) {
@@ -314,7 +314,7 @@ $('file').onchange = async e => {
 };
 
 function demo() {
-  const d = [['ODC-01','ODC',3.5949,98.6705],['T-01','TIANG',3.5951,98.671],['HH-01','HH',3.5952,98.6714],
+  const d = [['FDT-01','FDT/ODC',3.5949,98.6705],['T-01','TIANG',3.5951,98.671],['HH-01','HH',3.5952,98.6714],
     ['T-02','TIANG',3.59535,98.6718],['JB-01','JB',3.5956,98.6725],['FAT-01','FAT',3.59615,98.6741]];
   assets = d.map(([name, type, lat, lng]) => ({ name, type, lat, lng, revised: false, note: '', imported: true }));
   lines = [assets.map(a => [a.lat, a.lng])]; deleted = []; render(true);
@@ -370,7 +370,7 @@ async function save() {
 // pulihkan pekerjaan terakhir setelah halaman dimuat ulang
 try {
   const d = JSON.parse(localStorage.getItem('atpDraft'));
-  if (d) { ({ assets, lines, deleted } = d); $('segmentId').value = d.segment; }
+  if (d) { [...d.assets, ...d.deleted].forEach(a => { if (a.type === 'ODC') a.type = 'FDT/ODC'; }); ({ assets, lines, deleted } = d); $('segmentId').value = d.segment; }
 } catch (e) {}
 // samakan panel edit dengan pilihan radio yang diingat browser
 $('tools').hidden = status() !== 'REVISI';
