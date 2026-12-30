@@ -26,7 +26,7 @@ tbody tr{cursor:pointer}[hidden]{display:none!important}
 </head>
 <body>
 <header>
-  <h1>Segment Validator & KMZ Editor <small>v6</small></h1>
+  <h1>Segment Validator & KMZ Editor <small>v7</small></h1>
   <button onclick="demo()">Muat Data Demo</button>
   <button onclick="exportKMZ()">Export KMZ</button>
   <button onclick="exportKML()">Export KML</button>
@@ -50,6 +50,14 @@ tbody tr{cursor:pointer}[hidden]{display:none!important}
           <select id="newType"></select>
           <button id="addBtn">+ Tambah di Peta</button>
           <button id="gpsBtn" style="background:#2563eb">📌 Ambil Tikor</button>
+          <label>Reroute Jalur</label>
+          <button id="routeBtn">✏️ Edit Jalur</button>
+          <span id="routeTools" hidden>
+            <button id="drawBtn">Gambar Jalur Baru</button>
+            <button id="gpsLineBtn">Titik Jalur di Posisi Saya</button>
+            <button id="undoBtn">↩ Undo</button>
+          </span>
+          <div id="routeInfo"></div>
         </div>
         <label>Catatan Segment</label><textarea id="notes" rows="3"></textarea>
         <button id="saveBtn" onclick="save()">Simpan ke Google Sheets</button>
@@ -365,6 +373,86 @@ async function save() {
   }
   $('saveBtn').disabled = false;
 }
+// ===== EDIT JALUR (REROUTE) =====
+let routeMode = false, drawing = null, history = [], origLen = 0;
+const handles = L.layerGroup().addTo(map);
+const meters = () => Math.round(lines.reduce((sum, l) => sum + l.slice(1).reduce((x, c, i) => x + map.distance(l[i], c), 0), 0));
+const snapshot = () => history.push(JSON.stringify(lines));
+const handle = (ll, color, size) => L.marker(ll, { draggable: true, zIndexOffset: 1000,
+  icon: L.divIcon({ className: '', iconSize: [size, size], html: `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${color};border:3px solid #ef4444"></div>` }) }).addTo(handles);
+
+function drawHandles() {
+  handles.clearLayers();
+  $('routeInfo').textContent = origLen ? `Panjang jalur: awal ${origLen} m, sekarang ${meters()} m` : '';
+  if (!routeMode) return;
+  if (map.getZoom() < 17) { $('routeInfo').textContent += ' · Perbesar peta untuk melihat titik jalur.'; return; }
+  const view = map.getBounds().pad(0.2);
+  lines.forEach((l, li) => l.forEach((c, i) => {
+    if (view.contains(c)) {
+      const h = handle(c, '#fff', 20);
+      h.on('dragend', () => { snapshot(); const p = h.getLatLng(); l[i] = [p.lat, p.lng]; render(); });
+      h.on('click', () => {
+        if (drawing || !confirm('Hapus belokan ini?')) return;
+        snapshot(); l.splice(i, 1); if (l.length < 2) lines.splice(li, 1); render();
+      });
+    }
+    const next = l[i + 1];
+    if (!next) return;
+    const mid = [(c[0] + next[0]) / 2, (c[1] + next[1]) / 2];
+    if (!view.contains(mid)) return;
+    const m = handle(mid, '#fecaca', 14);
+    const insert = () => { snapshot(); const p = m.getLatLng(); l.splice(i + 1, 0, [p.lat, p.lng]); render(); };
+    m.on('dragend', insert); m.on('click', insert);
+  }));
+}
+
+function addVertex(ll) {
+  snapshot();
+  drawing.push(ll);
+  if (drawing.length === 2) lines.push(drawing);
+  render();
+  if (drawing.length === 1) L.circleMarker(ll, { radius: 7, color: '#ef4444' }).addTo(handles);
+}
+function setDrawing(on) {
+  drawing = on ? [] : null;
+  $('drawBtn').textContent = on ? 'Selesai Menggambar' : 'Gambar Jalur Baru';
+}
+function setRouteMode(on) {
+  routeMode = on; setDrawing(false); setAdding(false);
+  $('routeTools').hidden = !on;
+  $('routeBtn').textContent = on ? 'Selesai Edit Jalur' : '✏️ Edit Jalur';
+}
+
+const baseRender = render;
+render = fit => {
+  if (status() !== 'REVISI' && routeMode) setRouteMode(false);
+  baseRender(fit);
+  drawHandles();
+  try { localStorage.setItem('atpRoute', origLen); } catch (e) {}
+};
+$('routeBtn').onclick = () => { setRouteMode(!routeMode); render(); };
+$('drawBtn').onclick = () => { setDrawing(!drawing); render(); };
+$('addBtn').addEventListener('click', () => { if (routeMode) { setRouteMode(false); setAdding(true); render(); } });
+$('undoBtn').onclick = () => { if (!history.length) return; lines = JSON.parse(history.pop()); setDrawing(false); render(); };
+$('gpsLineBtn').onclick = () => {
+  if (!dot || !ring || ring.getRadius() > 10) return alert('Tekan "Posisi Tikor" di peta, lalu tunggu akurasi 10 m atau lebih kecil.');
+  if (!drawing) setDrawing(true);
+  const p = dot.getLatLng(); addVertex([p.lat, p.lng]);
+};
+map.on('click', e => { if (drawing) addVertex([e.latlng.lat, e.latlng.lng]); });
+map.on('moveend', drawHandles);
+
+const baseParse = parseKML, baseDemo = demo, baseSave = save;
+const resetRoute = () => { history = []; origLen = meters(); setRouteMode(false); render(); };
+parseKML = kml => { baseParse(kml); resetRoute(); };
+demo = () => { baseDemo(); resetRoute(); };
+save = async () => {
+  const box = $('notes'), typed = box.value;
+  if (origLen && history.length) box.value = `${typed} [Jalur diubah: ${origLen} m -> ${meters()} m]`.trim();
+  try { await baseSave(); } finally { box.value = typed; }
+};
+origLen = +localStorage.getItem('atpRoute') || 0;
+
 // pulihkan pekerjaan terakhir setelah halaman dimuat ulang
 try {
   const d = JSON.parse(localStorage.getItem('atpDraft'));
